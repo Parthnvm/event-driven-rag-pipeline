@@ -16,3 +16,4 @@ __pycache__/
 # Local storage & uploads
 qdrant_storage/
 uploads/
+
