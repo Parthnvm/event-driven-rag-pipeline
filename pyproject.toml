@@ -1,0 +1,28 @@
+[project]
+name = "pythonproject"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Parthnvm", email = "dedtrek94@gmail.com" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "fastapi>=0.166.0",
+    "google-genai>=3.8.0",
+    "inngest>=0.5.20",
+    "llama-index-core>=0.14.26",
+    "llama-index-readers-file>=0.8.0",
+    "openai>=3.66.0",
+    "python-dotenv>=1.2.4",
+    "qdrant-client>=1.20.0",
+    "streamlit>=1.68.0",
+    "uvicorn>=0.56.0",
+]
+
+[project.scripts]
+pythonproject = "pythonproject:main"
+
+[build-system]
+requires = ["uv_build>=0.12.24,<0.13.0"]
+build-backend = "uv_build"
