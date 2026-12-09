@@ -2,10 +2,11 @@
 
 ![Python](https://img.shields.io/badge/Python-3.11+-3776AB?style=flat&logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=flat&logo=fastapi&logoColor=white)
+![Gemini API](https://img.shields.io/badge/Gemini_API-Google_GenAI-4285F4?style=flat&logo=google&logoColor=white)
 ![Docker](https://img.shields.io/badge/Docker-2496ED?style=flat&logo=docker&logoColor=white)
 ![License](https://img.shields.io/badge/License-MIT-green.svg)
 
-An asynchronous Retrieval-Augmented Generation (RAG) pipeline that decouples document ingestion, chunking, and vector indexing from real-time LLM querying using an event-driven architecture.
+An asynchronous Retrieval-Augmented Generation (RAG) pipeline powered by the **Google Gemini API** that decouples document ingestion, chunking, and vector indexing from real-time querying using an event-driven architecture.
 
 ---
 
@@ -17,7 +18,7 @@ This pipeline separates the **write path** (event-driven ingestion and indexing)
 
 - **Non-Blocking Ingestion:** Document uploads publish an event and return `202 Accepted` immediately while background workers process the file.
 - **Independent Scaling:** Embedding and indexing workers scale horizontally based on queue depth without impacting query API latency.
-- **Fault Tolerance & Retries:** Transient parsing or embedding errors retry with backoff and route persistent failures to a Dead-Letter Queue (DLQ).
+- **Fault Tolerance & Retries:** Transient parsing or Gemini API rate-limit errors retry with backoff and route persistent failures to a Dead-Letter Queue (DLQ).
 - **Idempotent Indexing:** Deterministic chunk hashing prevents duplicate vectors when events are replayed.
 
 ---
@@ -30,20 +31,21 @@ flowchart LR
     API -->|Store Raw File| Storage[(Object / Local Storage)]
     API -->|Publish document.uploaded| Broker[[Event Broker / Queue]]
     Broker -->|Consume Event| Worker[Async Indexing Worker]
-    Worker -->|Extract & Chunk| Chunker[Text Splitter & Embedder]
-    Chunker -->|Upsert Vectors| VectorDB[(Vector Database)]
+    Worker -->|Extract & Chunk| Chunker[Text Splitter]
+    Chunker -->|Generate Embeddings| GeminiEmbed[Gemini Embedding API]
+    GeminiEmbed -->|Upsert Vectors| VectorDB[(Vector Database)]
     Client -->|POST /query| API
     API -->|Semantic Search| VectorDB
-    API -->|Context + Prompt| LLM[LLM Provider]
-    LLM -->|Grounded Answer| Client
+    API -->|Context + Prompt| GeminiLLM[Gemini Generation API]
+    GeminiLLM -->|Grounded Answer| Client
 ```
 
 ### Pipeline Stages
 
 1. **Ingestion Producer (`POST /ingest`):** Validates incoming files, persists raw payloads, and publishes a `document.uploaded` event with document metadata.
 2. **Event Broker:** Buffers ingestion events and distributes tasks across consumer workers (`Redis Streams` / `Kafka` / `RabbitMQ`).
-3. **Indexing Consumer:** Consumes events asynchronously, parses documents, splits text into overlapping chunks, generates embeddings, and upserts vectors into the vector database.
-4. **Retrieval & Generation Service (`POST /query`):** Embeds user queries, retrieves top-$k$ relevant chunks with metadata filters, and synthesizes grounded answers via the LLM.
+3. **Indexing Consumer:** Consumes events asynchronously, parses documents, splits text into overlapping chunks, generates vector embeddings via the Gemini API, and upserts them into the vector database.
+4. **Retrieval & Generation Service (`POST /query`):** Embeds user queries, retrieves top-$k$ relevant chunks with metadata filters, and synthesizes grounded answers using Gemini.
 
 ---
 
@@ -52,10 +54,10 @@ flowchart LR
 | Component | Technology | Role |
 | :--- | :--- | :--- |
 | **Backend API** | FastAPI (Python 3.11+) | Async ingestion & query endpoints |
+| **LLM & Embeddings** | Google Gemini API (`google-genai`) | Dense embeddings & grounded response generation |
 | **Event Broker** | Redis Streams / Apache Kafka | Asynchronous event decoupling & buffering |
 | **Background Workers** | Python Async Workers / Celery | Document parsing, chunking & embedding |
 | **Vector Database** | Qdrant / pgvector / Chroma | Dense vector storage & similarity search |
-| **Embeddings & LLM** | OpenAI / Gemini / Ollama | Embedding generation & grounded synthesis |
 | **Containerization** | Docker & Docker Compose | Multi-service local orchestration |
 
 ---
@@ -68,13 +70,13 @@ event-driven-rag-pipeline/
 │   ├── api/                 # FastAPI routes (/ingest, /query, /health)
 │   ├── producers/           # Event schemas and broker publishers
 │   ├── consumers/           # Background ingestion & embedding workers
-│   ├── processing/          # Document loaders, chunkers, and embedders
-│   ├── retrieval/           # Vector search, context assembly, and LLM client
+│   ├── processing/          # Document loaders, chunkers, and Gemini embedders
+│   ├── retrieval/           # Vector search, context assembly, and Gemini client
 │   └── core/                # Config, logging, and shared dependencies
 ├── tests/                   # Unit and integration tests
 ├── docker-compose.yml       # API, worker, broker, and vector DB services
 ├── Dockerfile               # Application container definition
-├── requirements.txt         # Python dependencies
+├── requirements.txt         # Python dependencies (including google-genai)
 ├── .env.example             # Environment variable template
 └── README.md
 ```
@@ -86,7 +88,7 @@ event-driven-rag-pipeline/
 ### Prerequisites
 
 - Docker and Docker Compose (or Python 3.11+ for local development)
-- An API key for your LLM/embedding provider (or a local Ollama instance)
+- A **Gemini API Key** from [Google AI Studio](https://aistudio.google.com/)
 
 ### 1. Clone the Repository
 
@@ -101,14 +103,14 @@ cd event-driven-rag-pipeline
 cp .env.example .env
 ```
 
-Update `.env` with your configuration:
+Update `.env` with your Gemini API credentials and service URLs:
 
 ```env
-# LLM & Embeddings
-LLM_PROVIDER=openai
-OPENAI_API_KEY=your_api_key_here
-EMBEDDING_MODEL=text-embedding-3-small
-LLM_MODEL=gpt-4o-mini
+# Google Gemini API
+GEMINI_API_KEY=your_gemini_api_key_here
+EMBEDDING_MODEL=gemini-embedding-2
+EMBEDDING_DIMENSIONS=768
+LLM_MODEL=gemini-4-hydrogen
 
 # Event Broker
 BROKER_URL=redis://redis:6379/0
@@ -183,7 +185,7 @@ curl -X POST "http://localhost:8000/query" \
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
 | `POST` | `/ingest` | Uploads a document and publishes an indexing event (`202 Accepted`) |
-| `POST` | `/query` | Retrieves relevant chunks and generates a grounded answer (`200 OK`) |
+| `POST` | `/query` | Retrieves relevant chunks and generates a grounded Gemini response (`200 OK`) |
 | `GET` | `/documents/{id}` | Checks ingestion and indexing status for a document |
 | `GET` | `/health` | Returns health status for the API, broker, and vector store |
 
@@ -192,7 +194,7 @@ curl -X POST "http://localhost:8000/query" \
 ## Engineering Highlights
 
 - **Idempotent Vector Upserts:** Each chunk ID is derived from a deterministic hash of `(document_id, chunk_index, content_hash)`, enabling safe event replays without duplicate records.
-- **Metadata-Preserving Chunking:** Overlapping text splitting retains `document_id`, `page`, and `timestamp` metadata for verifiable source citations.
+- **Configurable Embedding Dimensions:** Supports Matryoshka dimension sizing (`768`, `1536`, or `3072`) with Gemini embeddings to balance retrieval accuracy against vector storage overhead.
 - **At-Least-Once Delivery & DLQ:** Workers acknowledge broker messages (`ACK`) only after vector upserts succeed, routing repeated failures to a Dead-Letter Queue.
 
 ---
